@@ -1,0 +1,799 @@
+<!DOCTYPE html>
+
+<html>
+
+<head>
+
+<meta charset="utf-8">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0">
+
+<title>Skate Runner</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+
+<style>
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+html, body { width: 100%; height: 100%; overflow: hidden; background: #1a2030; touch-action: none; }
+
+canvas { display: block; }
+
+</style>
+
+</head>
+
+<body>
+
+<script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
+
+<script>
+
+var _ac = null, _grindOsc = null, _grindGain = null, _bgMusicNode = null;
+
+function _initAC() { if (_ac) return _ac; try { _ac = new (window.AudioContext || window.webkitAudioContext)(); } catch(e) {} return _ac; }
+
+function _resumeAC() { try { if (_ac && _ac.state === 'suspended') _ac.resume(); } catch(e){} }
+
+function _startBgMusic() {
+
+var ctx = _initAC(); if (!ctx || _bgMusicNode) return;
+
+try {
+
+var bufferSize = ctx.sampleRate * 2.0;
+
+var buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+
+var data = buffer.getChannelData(0);
+
+for (var i = 0; i < bufferSize; i++) {
+
+var t = i / ctx.sampleRate;
+
+var note = 55.00;
+
+if (t > 0.5) note = 65.41;
+
+if (t > 1.0) note = 48.99;
+
+if (t > 1.5) note = 58.27;
+
+data[i] = Math.sin(2 * Math.PI * note * t) * 0.12 * (1 - (i % (ctx.sampleRate / 4)) / (ctx.sampleRate / 4));
+
+}
+
+var src = ctx.createBufferSource(); src.buffer = buffer; src.loop = true;
+
+var gain = ctx.createGain(); gain.gain.value = 0.35;
+
+src.connect(gain); gain.connect(ctx.destination); src.start();
+
+_bgMusicNode = src;
+
+} catch(e){}
+
+}
+
+function _synthPop() {
+
+var ctx = _initAC(); if (!ctx) return;
+
+try {
+
+var sr = ctx.sampleRate, buf = ctx.createBuffer(1, Math.floor(sr*0.09), sr), d = buf.getChannelData(0);
+
+for (var i=0;i<d.length;i++){ var t=i/sr; d[i]=(Math.random()*2-1)*Math.exp(-t*55)*0.45; }
+
+var src=ctx.createBufferSource(); src.buffer=buf; var g=ctx.createGain(); g.gain.value=0.7;
+
+src.connect(g); g.connect(ctx.destination); src.start();
+
+} catch(e){}
+
+}
+
+
+
+window.addEventListener('load', function() { setTimeout(initSkateRunner, 120); });
+
+
+
+function initSkateRunner() {
+
+var W = Math.max(window.innerWidth || 390, 320);
+
+var H = Math.max(window.innerHeight || 844, 500);
+
+var SAFE = 80;
+
+var PIXEL_FONT = "'Press Start 2P', monospace";
+
+var ASSET = 'sprites/';
+
+
+
+var GameScene = new Phaser.Class({
+
+Extends: Phaser.Scene,
+
+initialize: function GameScene() { Phaser.Scene.call(this, { key:'GameScene' }); },
+
+
+
+preload: function() {
+
+// 1. LOAD THE INDIVIDUAL HD FRAMES
+
+this.load.image('roll1', ASSET+'skater_boy/Rolling1.png');
+
+this.load.image('roll2', ASSET+'skater_boy/Rolling2.png');
+
+this.load.image('roll3', ASSET+'skater_boy/Rolling3.png');
+
+this.load.image('roll4', ASSET+'skater_boy/Rolling4.png');
+
+
+
+this.load.image('jump1', ASSET+'skater_boy/Jumping1.png');
+
+this.load.image('jump2', ASSET+'skater_boy/Jumping2.png');
+
+this.load.image('jump3', ASSET+'skater_boy/Jumping3.png');
+
+this.load.image('jump4', ASSET+'skater_boy/Jumping4.png');
+
+this.load.image('jump5', ASSET+'skater_boy/Jumping5.png');
+      this.load.image('jump6', ASSET+'skater_boy/Jumping6.png');
+
+      // NEW: Load the Crouch frames!
+      this.load.image('crouch1', ASSET+'skater_boy/Crouch1.png');
+      this.load.image('crouch2', ASSET+'skater_boy/Crouch2.png');
+      this.load.image('crouch3', ASSET+'skater_boy/Crouch3.png');
+      this.load.image('crouch4', ASSET+'skater_boy/Crouch4.png');
+
+
+
+this.load.image('fall1', ASSET+'skater_boy/Falling1.png');
+
+this.load.image('fall2', ASSET+'skater_boy/Falling2.png');
+
+this.load.image('fall3', ASSET+'skater_boy/Falling3.png');
+
+this.load.image('fall4', ASSET+'skater_boy/Falling4.png');
+
+
+this.load.image('barrier', ASSET+'barrier.png');
+
+this.load.image('pothole', ASSET+'pothole.png');
+
+this.load.image('bench', ASSET+'bench.png');
+
+this.load.image('handrail', ASSET+'handrail.png');
+
+this.load.image('streetlamp', ASSET+'streetlamp.png');
+
+this.load.image('trashcan', ASSET+'trashcan.png');
+
+this.load.image('car', ASSET+'car.png');
+
+this.load.image('bld_sky', ASSET+'bld_sky.png');
+
+this.load.image('bld_a', ASSET+'bld_a.png');
+
+this.load.image('bld_b', ASSET+'bld_b.png');
+
+this.load.image('bg_urban', ASSET+'bg_urban.png');
+
+},
+
+
+
+create: function() {
+
+this.cameras.main.setBackgroundColor('#1a2030');
+
+this.bg = null;
+
+
+
+this.ground = this.add.rectangle(W / 2, H - 40, W * 2, 80, 0x2b303b);
+
+this.physics.add.existing(this.ground, true);
+
+this.ground.setDepth(25);
+
+
+
+this.skater = this.physics.add.sprite(W * 0.2, H / 2, 'roll1');
+
+this.skater.setScale(0.28);
+
+this.skater.setDepth(30);
+
+
+
+this.skater.body.setSize(140, 280);
+
+this.skater.body.setOffset(90, 80);
+
+
+
+this.physics.add.collider(this.skater, this.ground);
+
+
+
+this.anims.create({ key: 'roll', frames: [ { key: 'roll1' }, { key: 'roll2' }, { key: 'roll3' }, { key: 'roll4' } ], frameRate: 12, repeat: -1 });
+
+this.anims.create({ key: 'jump', frames: [ { key: 'jump1' }, { key: 'jump2' }, { key: 'jump3' }, { key: 'jump4' }, { key: 'jump5' }, { key: 'jump6' } ], frameRate: 15, repeat: 0 });
+
+      // NEW: Create the Crouch animation loop!
+      this.anims.create({ key: 'crouch', frames: [ { key: 'crouch1' }, { key: 'crouch2' }, { key: 'crouch3' }, { key: 'crouch4' } ], frameRate: 12, repeat: -1 });
+this.skater.play('roll');
+
+
+
+this.score = 0;
+
+this.speed = 500;
+
+
+this.scoreTxt = this.add.text(W/2, SAFE/2, 'SCORE: 0', { fontFamily: PIXEL_FONT, fontSize: '14px', color: '#ffffff' }).setOrigin(0.5).setDepth(40);
+
+var bestScore = localStorage.getItem('skate_best') || 0;
+
+this.bestTxt = this.add.text(W/2, SAFE/2 + 20, 'BEST: ' + bestScore, { fontFamily: PIXEL_FONT, fontSize: '10px', color: '#ffd24a' }).setOrigin(0.5).setDepth(40);
+
+this.tutorialTxt = this.add.text(W/2, H - SAFE/2, 'TAP TO JUMP', { fontFamily: PIXEL_FONT, fontSize: '10px', color: '#c6cede', align: 'center' }).setOrigin(0.5).setDepth(40);
+// --- PAUSE BUTTON ---
+      this.isPaused = false;
+      this.pauseTxt = this.add.text(W - 20, SAFE/2, 'II', { fontFamily: PIXEL_FONT, fontSize: '18px', color: '#ffffff' }).setOrigin(1, 0.5).setDepth(50).setInteractive();
+      
+      this.pauseTxt.on('pointerdown', function(pointer, localX, localY, event) {
+          event.stopPropagation(); // Pro-trick: This stops the button click from accidentally making the skater jump!
+          
+          if (this.gameOver) return;
+          
+          if (this.isPaused) {
+              // UNPAUSE THE GAME
+              this.isPaused = false;
+              this.physics.resume();
+              this.skater.anims.resume();
+              this.time.paused = false; // Turn the obstacle spawner back on
+              this.pauseTxt.setText('II');
+              this.pauseTxt.setColor('#ffffff');
+          } else {
+              // PAUSE THE GAME
+              this.isPaused = true;
+              this.physics.pause();
+              this.skater.anims.pause();
+              this.time.paused = true; // Freeze the obstacle spawner
+              this.pauseTxt.setText('>'); // Turn button into a yellow 'Play' symbol
+              this.pauseTxt.setColor('#ffd24a');
+          }
+      }, this);
+
+
+this.obstacles = this.physics.add.group();
+
+this.physics.add.collider(this.skater, this.obstacles, this.wipeout, null, this);
+
+
+
+this.rails = this.physics.add.group();
+
+this.physics.add.collider(this.skater, this.rails, this.hitRail, null, this);
+
+
+
+this.conesGroup = this.physics.add.group();
+
+this.physics.add.collider(this.skater, this.conesGroup, this.wipeout, null, this);
+
+
+
+this.coins = this.physics.add.group();
+
+this.physics.add.overlap(this.skater, this.coins, this.collectCoin, null, this);
+
+
+this.multiplier = 1;
+
+this.multTxt = this.add.text(W/2, SAFE/2 + 40, 'x1', { fontFamily: PIXEL_FONT, fontSize: '12px', color: '#ff7a1a' }).setOrigin(0.5).setDepth(40);
+
+
+this.time.delayedCall(2000, this.spawnObstacle, [], this);
+
+
+
+// --- SPARK PARTICLE ENGINE ---
+
+var canvas = document.createElement('canvas');
+
+canvas.width = 3; canvas.height = 3;
+
+var ctx = canvas.getContext('2d');
+
+ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 3, 3);
+
+this.textures.addCanvas('sparkPixel', canvas);
+
+
+
+var particleConfig = {
+
+speed: { min: 200, max: 400 },
+
+angle: { min: 140, max: 220 },
+
+scale: { start: 2.5, end: 0 },
+
+blendMode: 'ADD',
+
+lifespan: { min: 150, max: 400 },
+
+gravityY: 1200,
+
+tint: [0xff5500, 0xffaa00, 0xffff00],
+
+on: false
+
+};
+
+
+
+if (this.add.particles && typeof this.add.particles === 'function' && Phaser.VERSION.split('.')[1] >= 60) {
+
+this.sparkEmitter = this.add.particles(0, 0, 'sparkPixel', particleConfig);
+
+} else {
+
+var sparkParticles = this.add.particles('sparkPixel');
+
+this.sparkEmitter = sparkParticles.createEmitter(particleConfig);
+
+}
+
+
+
+this.wasGrinding = false;
+
+
+
+this.input.on('pointerdown', function() {
+        _resumeAC();
+        _startBgMusic();
+        if (this.gameOver) { this.scene.restart(); return; }
+        if (this.isPaused) return; // THE FIX: Block input while paused!
+      }, this);
+
+
+
+this.input.on('pointerup', function(pointer) { 
+        if (this.gameOver || this.isPaused) return; // THE FIX: Block jumps while paused!
+
+
+
+var swipeY = pointer.downY - pointer.upY;
+
+var duration = pointer.getDuration();
+
+var isSwipeUp = swipeY > 30;
+
+var isTap = swipeY <= 30 && duration < 300;
+
+var isOnAsphalt = this.skater.body.touching.down && (this.skater.y > H - 180);
+
+
+
+if (!this.lastTapTime) this.lastTapTime = 0;
+
+
+
+if (isOnAsphalt) {
+
+if (isTap) {
+
+this.skater.setVelocityY(-650);
+
+this.canFlip = true;
+
+this.isTucking = false;
+
+this.lastTapTime = this.time.now;
+
+_synthPop();
+
+} else if (isSwipeUp) {
+
+this.skater.setVelocityY(-420);
+
+this.canFlip = false;
+
+this.isTucking = true;
+
+this.score += 50 * this.multiplier;
+
+this.multiplier += 0.2;
+
+this.multTxt.setText('x' + this.multiplier.toFixed(1));
+
+_synthPop();
+
+}
+
+}
+// SCENARIO B: JUMP OFF RAIL
+        else if (this.wasGrinding && (isTap || isSwipeUp)) {
+            this.skater.setVelocityY(-550); 
+            
+            if (this.sparkEmitter) this.sparkEmitter.emitting = false; 
+
+            this.wasGrinding = false;
+            this.grindGraceTimer = 0;
+            this.canFlip = true; 
+            this.isTucking = false;
+            this.lastTapTime = this.time.now; 
+            
+            // THE PROPER PHASER 3 WAY TO CLEAR THE RAIL:
+            this.rails.getChildren().forEach(function(r) {
+                if (Math.abs(r.x - this.skater.x) < 300) {
+                    r.setData('disabled', true); // Tag it as dead
+                    r.body.checkCollision.up = false; // Turn off the top
+                    r.body.checkCollision.left = false; // Turn off the front
+                }
+            }, this);
+
+            _synthPop();
+        }
+else if (isTap && this.canFlip && !this.wasGrinding) {
+
+if (this.time.now - this.lastTapTime <= 300) {
+
+this.canFlip = false;
+
+this.tweens.add({ targets: this.skater, scaleY: 0.20, scaleX: 0.32, yoyo: true, duration: 60, repeat: 1, onComplete: function(tween, targets) { targets[0].setScale(0.28); } });
+
+
+if (this.skater.body.velocity.y < -150) { this.skater.setVelocityY(-150); }
+
+else { this.skater.setVelocityY(0); }
+
+
+
+this.skater.body.setAccelerationY(-1500);
+
+this.time.delayedCall(450, function() { if (this.skater && this.skater.body) { this.skater.body.setAccelerationY(0); } }, [], this);
+
+
+
+this.score += 50 * this.multiplier;
+
+this.multiplier += 0.2;
+
+this.multTxt.setText('x' + this.multiplier.toFixed(1));
+
+_synthPop();
+
+}
+
+}
+
+}, this);
+
+},
+
+
+spawnObstacle: function() {
+
+if (this.gameOver) return;
+
+
+
+if (!this.textures.exists('fake_barrel')) {
+
+var cg = this.make.graphics({x: 0, y: 0, add: false}); cg.fillStyle(0xffd24a, 1); cg.fillCircle(15, 15, 15); cg.generateTexture('fake_coin', 30, 30);
+
+var rg = this.make.graphics({x: 0, y: 0, add: false}); rg.fillStyle(0x9aa3b0, 1); rg.fillRect(0, 0, 400, 16); rg.fillRect(20, 16, 16, 184); rg.fillRect(192, 16, 16, 184); rg.fillRect(364, 16, 16, 184); rg.generateTexture('fake_rail', 400, 200);
+
+var tcg = this.make.graphics({x: 0, y: 0, add: false}); tcg.fillStyle(0xff8800, 1); tcg.fillTriangle(15, 0, 0, 30, 30, 30); tcg.fillStyle(0xffffff, 1); tcg.fillRect(5, 10, 20, 8); tcg.generateTexture('fake_cone', 30, 30);
+
+var bg = this.make.graphics({x: 0, y: 0, add: false}); bg.fillStyle(0xff6600, 1); bg.fillRect(0, 0, 50, 70); bg.fillStyle(0xffffff, 1); bg.fillRect(0, 15, 50, 12); bg.fillRect(0, 40, 50, 12); bg.generateTexture('fake_barrel', 50, 70);
+
+var tbg = this.make.graphics({x: 0, y: 0, add: false}); tbg.fillStyle(0xff6600, 1); tbg.fillRect(0, 30, 50, 120); tbg.fillStyle(0xffffff, 1); tbg.fillRect(0, 50, 50, 15); tbg.fillRect(0, 90, 50, 15); tbg.fillStyle(0x222222, 1); tbg.fillRect(20, 15, 10, 15); tbg.fillStyle(0xffff00, 1); tbg.fillCircle(25, 10, 10); tbg.generateTexture('fake_tall_barrel', 50, 150);
+
+var ph = this.make.graphics({x: 0, y: 0, add: false}); ph.fillStyle(0x0a0a0a, 1); ph.fillEllipse(25, 5, 50, 10); ph.generateTexture('fake_pothole', 50, 10);
+
+var hg = this.make.graphics({x: 0, y: 0, add: false}); hg.fillStyle(0xddaa00, 1); hg.fillRect(0, 0, 120, 30); hg.fillStyle(0x222222, 1); hg.fillRect(10, 0, 20, 30); hg.fillRect(50, 0, 20, 30); hg.fillRect(90, 0, 20, 30); hg.generateTexture('fake_girder', 120, 30);
+
+}
+
+
+
+var obsX = W + 50; var floorY = this.ground.y - 80; var roll = Math.random();
+
+
+
+if (roll < 0.20) {
+
+var rail = this.rails.create(obsX, floorY + 120, 'fake_rail'); rail.setOrigin(0.5, 1); rail.body.allowGravity = false; rail.setVelocityX(-this.speed); rail.body.setImmovable(true);
+
+for (var c = 0; c < 5; c++) { var coin = this.coins.create(obsX + (c * 80) - 160, floorY - 110, 'fake_coin'); coin.body.allowGravity = false; coin.setVelocityX(-this.speed); }
+
+} else if (roll < 0.40) {
+
+for (var b = 0; b < 2; b++) { var barrel = this.obstacles.create(obsX + (b * 45) - 20, floorY + 40, 'fake_barrel'); barrel.setOrigin(0.5, 1); barrel.body.allowGravity = false; barrel.setVelocityX(-this.speed); }
+
+var coinArc = [ { dx: -70, dy: -110 }, { dx: 0, dy: -160 }, { dx: 70, dy: -110 } ];
+
+for (var i = 0; i < coinArc.length; i++) { var coin = this.coins.create(obsX + coinArc[i].dx, floorY + coinArc[i].dy, 'fake_coin'); coin.body.allowGravity = false; coin.setVelocityX(-this.speed); }
+
+} else if (roll < 0.60) {
+
+var pothole = this.obstacles.create(obsX, floorY + 40, 'fake_pothole'); pothole.setOrigin(0.5, 1); pothole.body.allowGravity = false; pothole.setVelocityX(-this.speed);
+
+var girder = this.obstacles.create(obsX, floorY - 130, 'fake_girder'); girder.setOrigin(0.5, 1); girder.body.allowGravity = false; girder.setVelocityX(-this.speed);
+
+var lowArc = [ { dx: -50, dy: -30 }, { dx: 0, dy: -60 }, { dx: 50, dy: -30 } ];
+
+for (var i = 0; i < lowArc.length; i++) { var coin = this.coins.create(obsX + lowArc[i].dx, floorY + lowArc[i].dy, 'fake_coin'); coin.body.allowGravity = false; coin.setVelocityX(-this.speed); }
+
+} else if (roll < 0.80) {
+
+var baseWidth = this.speed * 0.95; var requiredWidth = Math.min(Math.max(baseWidth, 420), 800); var coneCount = Math.ceil(requiredWidth / 40) - 1;
+
+for (var c = 0; c < coneCount; c++) { var cone = this.conesGroup.create(obsX + (c * 40), floorY + 40, 'fake_cone'); cone.setOrigin(0.5, 1); cone.body.allowGravity = false; cone.setVelocityX(-this.speed); }
+
+var actualWidth = coneCount * 40; var highArc = [ { dx: 80, dy: -150 }, { dx: actualWidth / 2, dy: -190 }, { dx: actualWidth - 80, dy: -150 } ];
+
+for (var i = 0; i < highArc.length; i++) { var coin = this.coins.create(obsX + highArc[i].dx, floorY + highArc[i].dy, 'fake_coin'); coin.body.allowGravity = false; coin.setVelocityX(-this.speed); }
+
+} else {
+
+var rail1 = this.rails.create(obsX, floorY + 120, 'fake_rail'); rail1.setOrigin(0.5, 1); rail1.body.allowGravity = false; rail1.setVelocityX(-this.speed); rail1.body.setImmovable(true);
+
+var gap = this.speed * 0.6; var arcCenter = obsX + 200 + (gap / 2);
+
+var tallBarrel = this.obstacles.create(arcCenter, floorY + 40, 'fake_tall_barrel'); tallBarrel.setOrigin(0.5, 1); tallBarrel.body.allowGravity = false; tallBarrel.setVelocityX(-this.speed);
+
+var rail2X = obsX + 200 + gap + 200; var rail2 = this.rails.create(rail2X, floorY + 120, 'fake_rail'); rail2.setOrigin(0.5, 1); rail2.body.allowGravity = false; rail2.setVelocityX(-this.speed); rail2.body.setImmovable(true);
+
+for (var c = 0; c < 3; c++) { var c1 = this.coins.create(obsX + (c * 80) - 80, floorY - 110, 'fake_coin'); c1.body.allowGravity = false; c1.setVelocityX(-this.speed); var c2 = this.coins.create(rail2X + (c * 80) - 80, floorY - 110, 'fake_coin'); c2.body.allowGravity = false; c2.setVelocityX(-this.speed); }
+
+var jumpArc = [ { dx: arcCenter - 90, dy: -180 }, { dx: arcCenter, dy: -250 }, { dx: arcCenter + 90, dy: -180 } ];
+
+for (var i = 0; i < jumpArc.length; i++) { var coin = this.coins.create(jumpArc[i].dx, floorY + jumpArc[i].dy, 'fake_coin'); coin.body.allowGravity = false; coin.setVelocityX(-this.speed); }
+
+}
+
+
+
+var timeToNext = 2000;
+
+if (roll >= 0.60 && roll < 0.80) { timeToNext = 3200; } else if (roll >= 0.80) { timeToNext = 4600; }
+
+this.time.delayedCall(timeToNext, this.spawnObstacle, [], this);
+
+},
+
+
+collectCoin: function(skater, coin) {
+
+coin.disableBody(true, true);
+
+this.score += 100 * this.multiplier;
+
+this.multiplier += 0.1;
+
+this.multTxt.setText('x' + this.multiplier.toFixed(1));
+
+},
+hitRail: function(skater, rail) {
+      if (this.gameOver) return;
+
+      // THE SHIELD 1: Check the new Phaser 3 custom data tag!
+      if (rail.getData('disabled')) return;
+      
+      // THE SHIELD 2: If we are moving UP, completely ignore the metal!
+      if (skater.body.velocity.y < 0) return;
+
+      if (skater.body.touching.right && rail.body.touching.left) {
+          this.wipeout();
+          return;
+      }
+
+      if (skater.body.touching.down && rail.body.touching.up) {
+          
+          if (this.input.activePointer.isDown) {
+              this.score += 5; 
+              this.wasGrinding = true; 
+              this.grindGraceTimer = 0; 
+          } else {
+              
+              if (this.wasGrinding) {
+                  if (!this.grindGraceTimer) {
+                      this.grindGraceTimer = this.time.now;
+                  }
+                  
+                  if (this.time.now - this.grindGraceTimer < 450) {
+                      // Coasting safely...
+                  } else {
+                      this.wasGrinding = false;
+                      this.grindGraceTimer = 0;
+                      
+                      // THE PROPER PHASER 3 DROP FIX:
+                      rail.setData('disabled', true);
+                      rail.body.checkCollision.up = false; 
+                      rail.body.checkCollision.left = false; 
+                      
+                      if (this.sparkEmitter) this.sparkEmitter.emitting = false; 
+                  }
+              } else {
+                  this.wipeout();
+              }
+          }
+      }
+    },
+
+
+wipeout: function() {
+
+if (this.gameOver) return;
+
+this.gameOver = true;
+
+this.speed = 0;
+
+this.physics.pause();
+
+
+
+this.skater.anims.stop();
+
+this.skater.setTexture('fall1');
+
+this.skater.angle = 0;
+
+this.skater.clearTint();
+
+if (this.sparkEmitter) this.sparkEmitter.emitting = false;
+
+
+
+var currentBest = localStorage.getItem('skate_best') || 0;
+
+if (Math.floor(this.score) > currentBest) {
+
+localStorage.setItem('skate_best', Math.floor(this.score));
+
+this.add.text(W / 2, H / 2 - 40, 'NEW RECORD!', { fontFamily: PIXEL_FONT, fontSize: '18px', color: '#7CFC00' }).setOrigin(0.5).setDepth(30);
+
+}
+
+this.add.text(W / 2, H / 2, 'WIPEOUT', { fontFamily: PIXEL_FONT, fontSize: '30px', color: '#ff4444' }).setOrigin(0.5).setDepth(30);
+
+this.tutorialTxt.setText('TAP TO RESTART');
+
+this.tutorialTxt.setColor('#ffd24a');
+
+},
+update: function(time, delta) {
+      // THE FIX: Completely freeze the background scroll and physics when paused!
+      if (this.gameOver || this.isPaused) return; 
+      var dt = Math.min(delta, 50) / 1000;
+
+      this.skater.setX(W * 0.2);
+      
+      var isOnGround = this.skater.body.touching.down && (this.skater.y > H - 180);
+
+      // Failsafe: if falling, we are no longer on a rail
+      if (this.wasGrinding && this.skater.body.velocity.y > 50) {
+          this.wasGrinding = false;
+          if (this.sparkEmitter) this.sparkEmitter.emitting = false; 
+      }
+
+      // Priority 1: The Asphalt Ground
+      if (isOnGround) {
+          this.skater.play('roll', true); 
+          this.wasGrinding = false;
+          this.isTucking = false; 
+          if (this.sparkEmitter) this.sparkEmitter.emitting = false; 
+
+          if (this.skater.angle !== 0) { this.skater.angle = 0; }
+      } 
+      // Priority 2: Grinding
+      else if (this.wasGrinding) {
+          
+          // THE FIX: Play the new active crouch loop while grinding!
+          this.skater.play('crouch', true); 
+
+          if (this.input.activePointer.isDown) {
+              // Position the spark stream
+              if (this.sparkEmitter) {
+                  this.sparkEmitter.setPosition(this.skater.x - 20, this.skater.y + 25);
+                  this.sparkEmitter.emitting = true; 
+              }
+          } else {
+              // Grace period coasting = sparks off!
+              if (this.sparkEmitter) this.sparkEmitter.emitting = false;
+          }
+      } 
+      // Priority 3: Mid-Air
+      else {
+          if (this.sparkEmitter) this.sparkEmitter.emitting = false; 
+          
+          if (this.isTucking) {
+              
+              // THE FIX: Freeze on the deepest crouch frame to "duck" under the beam!
+              this.skater.anims.stop();
+              this.skater.setTexture('crouch4');
+              
+          } else {
+              
+              // FOR ALL OTHER OLLIES: Play the full knee bend and extend jump animation!
+              this.skater.play('jump', true);
+              
+          }
+      }
+      if (this.bg) { this.bg.tilePositionX += (this.speed / 2) * dt; }
+
+      if (this.obstacles) { this.obstacles.getChildren().forEach(function(obs) { if (obs.x < -100) obs.destroy(); }); }
+      if (this.rails) { this.rails.getChildren().forEach(function(rail) { if (rail.x < -400) rail.destroy(); }); }
+      if (this.coins) { this.coins.getChildren().forEach(function(coin) { if (coin.x < -100) coin.destroy(); }); }
+      if (this.conesGroup) { this.conesGroup.getChildren().forEach(function(cone) { if (cone.x < -100) cone.destroy(); }); }
+      
+      this.speed += 15 * dt; 
+      this.score += (this.speed / 100) * dt; 
+      this.scoreTxt.setText('SCORE: ' + Math.floor(this.score));
+    }
+
+});
+
+
+
+new Phaser.Game({
+
+type: Phaser.AUTO,
+
+width: W, height: H,
+
+backgroundColor: '#2a2d36',
+
+pixelArt: true,
+
+scene: [GameScene],
+
+scale: { mode:Phaser.Scale.FIT, autoCenter:Phaser.Scale.CENTER_BOTH, width:W, height:H },
+
+render: { antialias:false, roundPixels:true, pixelArt:true },
+
+input: { activePointers:2 },
+
+physics: {
+
+default: 'arcade',
+
+arcade: {
+
+gravity: { y: 1500 },
+
+debug: true
+
+}
+
+}
+
+});
+
+}
+
+</script>
+
+</body>
+
+</html> 
